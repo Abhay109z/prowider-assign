@@ -1,0 +1,6 @@
+{
+  "name": "Prowider",
+  "description": "Lead generation and automatic service provider distribution platform with real-time dashboards, quota enforcement, and verified payment webhooks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

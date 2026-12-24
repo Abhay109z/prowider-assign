@@ -1,0 +1,316 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'abhayk78554@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidServiceId(sid) {
+      return sid in ['service-1', 'service-2', 'service-3'];
+    }
+
+    function isValidMobile(m) {
+      return m is string && m.size() == 10 && m.matches('^[0-9]{10}$');
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidService(data) {
+      return data.keys().hasAll(['id', 'name', 'description', 'mandatoryProviderIds', 'rotationProviderIds']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'mandatoryProviderIds', 'rotationProviderIds', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        data.mandatoryProviderIds is list && data.mandatoryProviderIds.size() >= 1 && data.mandatoryProviderIds.size() <= 3 &&
+        data.mandatoryProviderIds[0] is string &&
+        data.rotationProviderIds is list && data.rotationProviderIds.size() >= 1 && data.rotationProviderIds.size() <= 8 &&
+        data.rotationProviderIds[0] is string;
+    }
+
+    function isValidProvider(data) {
+      return data.keys().hasAll(['id', 'name', 'serviceIds', 'monthlyQuota', 'leadsReceived', 'remainingQuota', 'isActive', 'subscriptionStatus', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'serviceIds', 'monthlyQuota', 'leadsReceived', 'remainingQuota', 'isActive', 'subscriptionStatus', 'lastSubscriptionAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.serviceIds is list && data.serviceIds.size() >= 1 && data.serviceIds.size() <= 3 &&
+        data.serviceIds[0] is string &&
+        data.monthlyQuota is int && data.monthlyQuota >= 1 && data.monthlyQuota <= 100 &&
+        data.leadsReceived is int && data.leadsReceived >= 0 && data.leadsReceived <= data.monthlyQuota &&
+        data.remainingQuota is int && data.remainingQuota >= 0 && data.remainingQuota <= data.monthlyQuota &&
+        (data.leadsReceived + data.remainingQuota) == data.monthlyQuota &&
+        data.isActive is bool &&
+        data.subscriptionStatus in ['active', 'pending_payment', 'past_due'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAllocationState(data) {
+      return data.keys().hasAll(['serviceId', 'lastCursorIndex', 'totalDistributed', 'totalPending', 'updatedAt']) &&
+        data.keys().hasOnly(['serviceId', 'lastCursorIndex', 'totalDistributed', 'totalPending', 'updatedAt']) &&
+        isValidServiceId(data.serviceId) &&
+        data.lastCursorIndex is int && data.lastCursorIndex >= 0 && data.lastCursorIndex <= 10000000 &&
+        data.totalDistributed is int && data.totalDistributed >= 0 && data.totalDistributed <= 10000000 &&
+        data.totalPending is int && data.totalPending >= 0 && data.totalPending <= 10000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll(['id', 'customerName', 'mobile', 'city', 'serviceId', 'serviceName', 'description', 'status', 'pendingReason', 'assignedProviderIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'customerName', 'mobile', 'city', 'serviceId', 'serviceName', 'description', 'status', 'pendingReason', 'assignedProviderIds', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+        isValidMobile(data.mobile) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        isValidServiceId(data.serviceId) &&
+        data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 40 &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 1000 &&
+        data.status in ['distributed', 'pending_allocation'] &&
+        data.pendingReason is string && data.pendingReason.size() <= 500 &&
+        data.assignedProviderIds is list &&
+        (
+          (data.status == 'distributed' && data.assignedProviderIds.size() == 3 && data.assignedProviderIds[0] is string) ||
+          (data.status == 'pending_allocation' && data.assignedProviderIds.size() == 0)
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeadUniqueKey(data) {
+      return data.keys().hasAll(['leadId', 'serviceId', 'mobile', 'createdAt']) &&
+        data.keys().hasOnly(['leadId', 'serviceId', 'mobile', 'createdAt']) &&
+        isValidId(data.leadId) &&
+        isValidServiceId(data.serviceId) &&
+        isValidMobile(data.mobile) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLeadAssignment(data) {
+      return data.keys().hasAll(['id', 'leadId', 'providerId', 'providerName', 'serviceId', 'serviceName', 'customerName', 'mobile', 'city', 'description', 'allocationRole', 'notificationStatus', 'notificationError', 'notificationAttempts', 'assignedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'leadId', 'providerId', 'providerName', 'serviceId', 'serviceName', 'customerName', 'mobile', 'city', 'description', 'allocationRole', 'notificationStatus', 'notificationError', 'notificationAttempts', 'assignedAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.leadId) &&
+        isValidId(data.providerId) &&
+        data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80 &&
+        isValidServiceId(data.serviceId) &&
+        data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 40 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+        isValidMobile(data.mobile) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 1000 &&
+        data.allocationRole in ['mandatory', 'rotation'] &&
+        data.notificationStatus in ['sent', 'failed', 'pending'] &&
+        data.notificationError is string && data.notificationError.size() <= 300 &&
+        data.notificationAttempts is int && data.notificationAttempts >= 0 && data.notificationAttempts <= 100 &&
+        data.assignedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'providerId', 'providerName', 'amount', 'currency', 'status', 'webhookEventId', 'failureReason', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'providerId', 'providerName', 'amount', 'currency', 'status', 'webhookEventId', 'failureReason', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.providerId) &&
+        data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80 &&
+        data.amount is int && data.amount >= 100 && data.amount <= 10000000 &&
+        data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8 &&
+        data.status in ['pending', 'succeeded', 'failed'] &&
+        data.webhookEventId is string && data.webhookEventId.size() <= 128 &&
+        data.failureReason is string && data.failureReason.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWebhookEvent(data) {
+      return data.keys().hasAll(['eventId', 'paymentId', 'providerId', 'eventType', 'signatureValid', 'processingStatus', 'payloadHash', 'note', 'processedAt']) &&
+        data.keys().hasOnly(['eventId', 'paymentId', 'providerId', 'eventType', 'signatureValid', 'processingStatus', 'payloadHash', 'note', 'processedAt']) &&
+        isValidId(data.eventId) &&
+        data.paymentId is string && data.paymentId.size() <= 128 &&
+        data.providerId is string && data.providerId.size() <= 64 &&
+        data.eventType in ['payment.succeeded', 'payment.failed'] &&
+        data.signatureValid is bool &&
+        data.processingStatus in ['processed', 'duplicate_ignored', 'failed_payment', 'invalid_signature'] &&
+        data.payloadHash is string && data.payloadHash.size() <= 128 &&
+        data.note is string && data.note.size() <= 300 &&
+        data.processedAt is timestamp;
+    }
+
+    // ---- Admins Lookup ----
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // ---- Services Catalog ----
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if resource.data.id is string;
+      allow create: if isAdmin() && isValidId(serviceId) && isValidService(incoming());
+      allow update: if isValidService(incoming()) && isAdmin() && isValidId(serviceId);
+      allow delete: if false;
+    }
+
+    // ---- Providers ----
+    // Public read for dashboard & enquiry allocation lookup.
+    // Non-admin update is strictly limited to atomic quota decrement (+1 received / -1 remaining)
+    // when active and remainingQuota > 0. Admins can also toggle active status or reset quota
+    // via verified payment webhook.
+    match /providers/{providerId} {
+      allow get: if isValidId(providerId);
+      allow list: if resource.data.id is string;
+      allow create: if isAdmin() && isValidId(providerId) && isValidProvider(incoming());
+      allow update: if isValidProvider(incoming()) && isValidId(providerId) && (
+        (
+          isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'subscriptionStatus', 'leadsReceived', 'remainingQuota', 'monthlyQuota', 'lastSubscriptionAt', 'updatedAt']) &&
+          incoming().updatedAt == request.time
+        ) ||
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['leadsReceived', 'remainingQuota', 'updatedAt']) &&
+          existing().isActive == true &&
+          existing().remainingQuota > 0 &&
+          incoming().leadsReceived == existing().leadsReceived + 1 &&
+          incoming().remainingQuota == existing().remainingQuota - 1 &&
+          incoming().updatedAt == request.time
+        )
+      );
+      allow delete: if false;
+    }
+
+    // ---- Persistent Allocation State (Round-Robin Cursor) ----
+    match /allocationState/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if resource.data.serviceId is string;
+      allow create: if isAdmin() && isValidId(serviceId) && isValidAllocationState(incoming());
+      allow update: if isValidAllocationState(incoming()) && isValidId(serviceId) && (
+        (
+          isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastCursorIndex', 'totalDistributed', 'totalPending', 'updatedAt']) &&
+          incoming().updatedAt == request.time
+        ) ||
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastCursorIndex', 'totalDistributed', 'totalPending', 'updatedAt']) &&
+          incoming().lastCursorIndex >= existing().lastCursorIndex &&
+          incoming().totalDistributed >= existing().totalDistributed &&
+          incoming().totalDistributed <= existing().totalDistributed + 1 &&
+          incoming().totalPending >= existing().totalPending &&
+          incoming().totalPending <= existing().totalPending + 1 &&
+          (
+            (incoming().totalDistributed == existing().totalDistributed + 1 && incoming().totalPending == existing().totalPending) ||
+            (incoming().totalPending == existing().totalPending + 1 && incoming().totalDistributed == existing().totalDistributed)
+          ) &&
+          incoming().updatedAt == request.time
+        )
+      );
+      allow delete: if false;
+    }
+
+    // ---- Lead Unique Keys ({serviceId}_{mobile}) ----
+    // Enforces database-level uniqueness even under simultaneous concurrent requests.
+    match /leadUniqueKeys/{keyId} {
+      allow get: if isValidId(keyId);
+      allow list: if false;
+      allow create: if isValidId(keyId) &&
+        isValidLeadUniqueKey(incoming()) &&
+        keyId == incoming().serviceId + '_' + incoming().mobile &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/leads/$(incoming().leadId));
+      allow update, delete: if false;
+    }
+
+    // ---- Customer Enquiries (Leads) ----
+    match /leads/{leadId} {
+      allow get: if isValidId(leadId);
+      allow list: if resource.data.serviceId in ['service-1', 'service-2', 'service-3'];
+      allow create: if isValidId(leadId) &&
+        isValidLead(incoming()) &&
+        incoming().id == leadId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/leadUniqueKeys/$(incoming().serviceId + '_' + incoming().mobile));
+      allow update: if isValidLead(incoming()) && isValidId(leadId) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().serviceId == existing().serviceId &&
+        incoming().mobile == existing().mobile &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'pendingReason', 'assignedProviderIds', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---- Lead Assignments ({leadId}_{providerId}) ----
+    match /leadAssignments/{assignmentId} {
+      allow get: if isValidId(assignmentId);
+      allow list: if resource.data.serviceId in ['service-1', 'service-2', 'service-3'];
+      allow create: if isValidId(assignmentId) &&
+        isValidLeadAssignment(incoming()) &&
+        assignmentId == incoming().leadId + '_' + incoming().providerId &&
+        incoming().assignedAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/leads/$(incoming().leadId));
+      allow update: if isValidLeadAssignment(incoming()) && isValidId(assignmentId) && isAdmin() &&
+        incoming().leadId == existing().leadId &&
+        incoming().providerId == existing().providerId &&
+        incoming().assignedAt == existing().assignedAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['notificationStatus', 'notificationError', 'notificationAttempts', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---- Payments (Admin / Verified Webhook Only) ----
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isAdmin();
+      allow list: if isAdmin() && resource.data.currency == 'USD';
+      allow create: if isAdmin() && isValidId(paymentId) && isValidPayment(incoming()) &&
+        incoming().id == paymentId &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidPayment(incoming()) && isAdmin() && isValidId(paymentId) &&
+        existing().status == 'pending' &&
+        incoming().status in ['succeeded', 'failed'] &&
+        incoming().providerId == existing().providerId &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'webhookEventId', 'failureReason', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---- Webhook Events Idempotency Ledger (Admin / Verified Webhook Only) ----
+    match /webhookEvents/{eventId} {
+      allow get: if isValidId(eventId) && isAdmin();
+      allow list: if isAdmin() && resource.data.eventType in ['payment.succeeded', 'payment.failed'];
+      allow create: if isAdmin() && isValidId(eventId) && isValidWebhookEvent(incoming()) &&
+        incoming().eventId == eventId &&
+        incoming().processedAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

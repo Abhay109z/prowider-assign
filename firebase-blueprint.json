@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "Service": {
+      "title": "Service",
+      "description": "A service offering with mandatory and rotation provider pools.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "mandatoryProviderIds": { "type": "array" },
+        "rotationProviderIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "mandatoryProviderIds", "rotationProviderIds"]
+    },
+    "Provider": {
+      "title": "Provider",
+      "description": "A service provider with a monthly lead quota of 10 and subscription status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "serviceIds": { "type": "array" },
+        "monthlyQuota": { "type": "integer" },
+        "leadsReceived": { "type": "integer" },
+        "remainingQuota": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "subscriptionStatus": { "type": "string", "enum": ["active", "pending_payment", "past_due"] },
+        "lastSubscriptionAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "serviceIds", "monthlyQuota", "leadsReceived", "remainingQuota", "isActive", "subscriptionStatus", "updatedAt"]
+    },
+    "AllocationState": {
+      "title": "AllocationState",
+      "description": "Persistent round-robin rotation state per service so fair rotation survives restarts.",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastCursorIndex": { "type": "integer" },
+        "totalDistributed": { "type": "integer" },
+        "totalPending": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceId", "lastCursorIndex", "totalDistributed", "totalPending", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "A customer service enquiry submitted via /request-service or test tools.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$" },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "serviceId": { "type": "string", "enum": ["service-1", "service-2", "service-3"] },
+        "serviceName": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["distributed", "pending_allocation"] },
+        "pendingReason": { "type": "string", "maxLength": 500 },
+        "assignedProviderIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customerName", "mobile", "city", "serviceId", "serviceName", "description", "status", "pendingReason", "assignedProviderIds", "createdAt", "updatedAt"]
+    },
+    "LeadUniqueKey": {
+      "title": "LeadUniqueKey",
+      "description": "Database-level uniqueness guard keyed by {serviceId}_{mobile} preventing duplicate enquiries atomically.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceId": { "type": "string", "enum": ["service-1", "service-2", "service-3"] },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["leadId", "serviceId", "mobile", "createdAt"]
+    },
+    "LeadAssignment": {
+      "title": "LeadAssignment",
+      "description": "Atomic lead delivery record keyed by {leadId}_{providerId} with notification status and retry tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leadId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerName": { "type": "string", "maxLength": 80 },
+        "serviceId": { "type": "string", "enum": ["service-1", "service-2", "service-3"] },
+        "serviceName": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$" },
+        "city": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "allocationRole": { "type": "string", "enum": ["mandatory", "rotation"] },
+        "notificationStatus": { "type": "string", "enum": ["sent", "failed", "pending"] },
+        "notificationError": { "type": "string", "maxLength": 300 },
+        "notificationAttempts": { "type": "integer" },
+        "assignedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "leadId", "providerId", "providerName", "serviceId", "serviceName", "customerName", "mobile", "city", "description", "allocationRole", "notificationStatus", "notificationError", "notificationAttempts", "assignedAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Provider subscription payment record created in pending state and finalized by verified webhook.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerName": { "type": "string", "maxLength": 80 },
+        "amount": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "status": { "type": "string", "enum": ["pending", "succeeded", "failed"] },
+        "webhookEventId": { "type": "string", "maxLength": 128 },
+        "failureReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "providerId", "providerName", "amount", "currency", "status", "webhookEventId", "failureReason", "createdAt", "updatedAt"]
+    },
+    "WebhookEvent": {
+      "title": "WebhookEvent",
+      "description": "Idempotency ledger for gateway payment webhook events preventing duplicate processing.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "providerId": { "type": "string", "maxLength": 64 },
+        "eventType": { "type": "string", "enum": ["payment.succeeded", "payment.failed"] },
+        "signatureValid": { "type": "boolean" },
+        "processingStatus": { "type": "string", "enum": ["processed", "duplicate_ignored", "failed_payment", "invalid_signature"] },
+        "payloadHash": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "processedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "paymentId", "providerId", "eventType", "signatureValid", "processingStatus", "payloadHash", "note", "processedAt"]
+    }
+  },
+  "firestore": {
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Service catalog definitions and mandatory/rotation provider pools."
+    },
+    "/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/Provider" },
+      "description": "Provider profiles, monthly quota (10), live lead counters, and active state."
+    },
+    "/allocationState/{serviceId}": {
+      "schema": { "$ref": "#/entities/AllocationState" },
+      "description": "Persistent round-robin rotation cursor per service."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Customer service enquiries and distribution status."
+    },
+    "/leadUniqueKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/LeadUniqueKey" },
+      "description": "Composite uniqueness lock keyed by {serviceId}_{mobile}."
+    },
+    "/leadAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/LeadAssignment" },
+      "description": "Provider lead deliveries keyed by {leadId}_{providerId}."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Provider subscription payment records."
+    },
+    "/webhookEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/WebhookEvent" },
+      "description": "Idempotent webhook processing audit log."
+    }
+  }
+}
